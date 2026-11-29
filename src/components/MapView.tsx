@@ -289,7 +289,9 @@ export function MapView({
 
     map.on('click', (e) => {
       if (!interactiveRef.current) return;
-      onClickRef.current(e.lngLat.lng, e.lngLat.lat);
+      // wrap(): con varias copias del mundo, lng puede salir de [-180, 180]
+      const { lng, lat } = e.lngLat.wrap();
+      onClickRef.current(lng, lat);
     });
 
     mapRef.current = map;

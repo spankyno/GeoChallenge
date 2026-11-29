@@ -89,6 +89,10 @@ function makeId(theme: ThemeId, props: Record<string, unknown>, index: number, n
     'WIKIDATAID',
     'wikidataid',
   ]);
+  // Capitales: ADM0_A3 se repite (p. ej. Sudáfrica tiene 3-4) → añadir el nombre
+  if (unique && theme === 'capitals' && name) {
+    return `${theme}-${unique}-${name.toLowerCase().replace(/\s+/g, '-')}`;
+  }
   if (unique) return `${theme}-${unique}`;
   // Nombre + índice: evita colisiones entre homónimos (p. ej. varios "Ob")
   if (name) return `${theme}-${name.toLowerCase().replace(/\s+/g, '-')}-${index}`;

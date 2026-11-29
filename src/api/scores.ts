@@ -83,7 +83,11 @@ export function scorePayloadFromGame(
 export async function reserveAnonymousPlay(): Promise<{ allowed: boolean; remaining?: number; message?: string }> {
   try {
     const response = await fetch('/api/plays', { method: 'POST' });
-    const data = await response.json();
+    let data: any = null;
+    try { data = await response.json(); } catch { /* respuesta no JSON */ }
+    // `vite dev` no ejecuta Pages Functions: no bloquear el juego en local
+    if (import.meta.env.DEV && data === null) return { allowed: true };
+    if (data === null) return { allowed: false, message: 'Respuesta inválida del control de partidas.' };
     if (!response.ok) return { allowed: false, message: data.error || 'No se pudo validar el límite diario.' };
     return { allowed: Boolean(data.allowed), remaining: data.remaining };
   } catch {

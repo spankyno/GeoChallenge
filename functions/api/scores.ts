@@ -101,7 +101,8 @@ export const onRequestPost: PagesFunction<Env> = async ({ request, env }) => {
     const count = Number(countRow?.c ?? 0);
     if (count >= TOP_N) {
       const worst = await env.DB.prepare('SELECT score FROM scores ORDER BY score ASC, created_at DESC LIMIT 1').first<{ score: number }>();
-      if (worst && normalizedScore < worst.score) {
+      // Con empate en la puntuación mínima, la nueva (created_at posterior) sería podada
+      if (worst && normalizedScore <= worst.score) {
         return json({ ok: false, rejected: true, inTop100: false, message: 'Puntuación fuera del top 100', threshold: worst.score });
       }
     }

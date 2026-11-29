@@ -150,24 +150,46 @@ export function evaluateClick(
   return { correct: false, distanceKm: Infinity };
 }
 
-/** Centro aproximado de una geometría */
+/** Bounding box [minLng, minLat, maxLng, maxLat] de un conjunto de coordenadas anidadas */
+function bboxOf(coords: any): [number, number, number, number] {
+  let minLng = Infinity, maxLng = -Infinity, minLat = Infinity, maxLat = -Infinity;
+  const walk = (c: any) => {
+    if (typeof c[0] === 'number') {
+      minLng = Math.min(minLng, c[0]);
+      maxLng = Math.max(maxLng, c[0]);
+      minLat = Math.min(minLat, c[1]);
+      maxLat = Math.max(maxLat, c[1]);
+    } else {
+      c.forEach(walk);
+    }
+  };
+  walk(coords);
+  return [minLng, minLat, maxLng, maxLat];
+}
+
+/**
+ * Centro aproximado de una geometría.
+ * Para MultiPolygon usa solo el polígono más grande: la bbox global falla con
+ * países que cruzan el antimeridiano (Rusia, EE. UU., Fiji) o con territorios
+ * de ultramar (Francia → centro en mitad del Atlántico).
+ */
 export function getEntityCenter(geometry: Geometry): [number, number] {
   if (geometry.type === 'Point') {
     return geometry.coordinates as [number, number];
   }
-  // Bounding box simple
-  let minLng = Infinity, maxLng = -Infinity, minLat = Infinity, maxLat = -Infinity;
-  const walk = (coords: any) => {
-    if (typeof coords[0] === 'number') {
-      minLng = Math.min(minLng, coords[0]);
-      maxLng = Math.max(maxLng, coords[0]);
-      minLat = Math.min(minLat, coords[1]);
-      maxLat = Math.max(maxLat, coords[1]);
-    } else {
-      coords.forEach(walk);
+  let coords: any = (geometry as any).coordinates;
+  if (geometry.type === 'MultiPolygon') {
+    let best = -1;
+    for (const poly of geometry.coordinates) {
+      const [x0, y0, x1, y1] = bboxOf(poly[0]);
+      const area = (x1 - x0) * (y1 - y0);
+      if (area > best) {
+        best = area;
+        coords = poly;
+      }
     }
-  };
-  walk((geometry as any).coordinates);
+  }
+  const [minLng, minLat, maxLng, maxLat] = bboxOf(coords);
   if (!isFinite(minLng)) return [0, 20];
   return [(minLng + maxLng) / 2, (minLat + maxLat) / 2];
 }
