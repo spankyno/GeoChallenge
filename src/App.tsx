@@ -1,4 +1,4 @@
-import { useState, useCallback, useMemo } from 'react';
+import { useState, useCallback, useMemo, useRef } from 'react';
 import { useAuth, useUser } from '@clerk/react';
 import { MapView } from './components/MapView';
 import { SetupPanel } from './components/SetupPanel';
@@ -19,7 +19,7 @@ import {
 } from './game/engine';
 import { getEntityCenter } from './game/geometry';
 import { ANON_DAILY_LIMIT, getAnonymousPlaysRemaining, recordAnonymousPlay } from './lib/playLimit';
-import { reserveAnonymousPlay } from './api/scores';
+import { startGameSession } from './api/scores';
 
 type Phase = 'setup' | 'loading' | 'playing' | 'feedback' | 'summary';
 type Page = 'game' | 'about' | 'privacy';
@@ -77,6 +77,10 @@ function AppCore({ isSignedIn, displayName, getAuthToken }: AppCoreProps) {
   const [page, setPage] = useState<Page>('game');
   const [countryOutlines, setCountryOutlines] = useState<GeoEntity[]>([]);
   const [limitMsg, setLimitMsg] = useState<string | null>(null);
+  // Sesión de partida del servidor + tiempos por pregunta (null = tiempo agotado)
+  const [sessionId, setSessionId] = useState<string | null>(null);
+  const [questionTimes, setQuestionTimes] = useState<Array<number | null>>([]);
+  const questionStartRef = useRef(0);
 
   const currentQuestion = questions[currentIndex] ?? null;
 
@@ -106,17 +110,29 @@ function AppCore({ isSignedIn, displayName, getAuthToken }: AppCoreProps) {
         setCountryOutlines([]);
       }
       const qs = generateQuestions(loaded, config.questionCount);
-      // El límite de invitado se aplica en D1, no en localStorage.
-      if (!isSignedIn) {
-        const reservation = await reserveAnonymousPlay();
-        if (!reservation.allowed) {
-          setLimitMsg(reservation.message || `Has alcanzado el límite de ${ANON_DAILY_LIMIT} partidas diarias como invitado. Regístrate para jugar sin límite.`);
+      // El servidor abre la partida: aplica el límite de invitado (D1) y emite el session_id
+      let authToken: string | undefined;
+      if (isSignedIn) {
+        authToken = (await getAuthToken?.()) ?? undefined;
+        if (!authToken) {
+          setLoadError('No se pudo verificar tu sesión. Cierra sesión y vuelve a entrar.');
           setPhase('setup');
           return;
         }
-        // Solo para reflejar el contador visual local; el límite real ya se ha aplicado en D1.
-        recordAnonymousPlay();
       }
+      const session = await startGameSession(config, authToken);
+      if (!session.allowed) {
+        setLimitMsg(
+          session.message ||
+            `Has alcanzado el límite de ${ANON_DAILY_LIMIT} partidas diarias como invitado. Regístrate para jugar sin límite.`
+        );
+        setPhase('setup');
+        return;
+      }
+      // Solo para reflejar el contador visual local; el límite real ya se ha aplicado en D1.
+      if (!isSignedIn) recordAnonymousPlay();
+      setSessionId(session.sessionId ?? null);
+      setQuestionTimes([]);
       setEntities(loaded);
       setQuestions(qs);
       setCurrentIndex(0);
@@ -124,6 +140,7 @@ function AppCore({ isSignedIn, displayName, getAuthToken }: AppCoreProps) {
       setResult(null);
       setClickedLngLat(null);
       setMapResetToken((n) => n + 1);
+      questionStartRef.current = performance.now();
 
       setPhase('playing');
     } catch (err) {
@@ -131,11 +148,12 @@ function AppCore({ isSignedIn, displayName, getAuthToken }: AppCoreProps) {
       setLoadError('Error al cargar los datos geográficos.');
       setPhase('setup');
     }
-  }, [config, isSignedIn]);
+  }, [config, isSignedIn, getAuthToken]);
 
   const handleMapClick = useCallback(
     (lng: number, lat: number) => {
       if (phase !== 'playing' || !currentQuestion) return;
+      setQuestionTimes((prev) => [...prev, Math.round(performance.now() - questionStartRef.current)]);
 
       const { result: res, newScore } = processAnswer(
         currentQuestion,
@@ -156,6 +174,7 @@ function AppCore({ isSignedIn, displayName, getAuthToken }: AppCoreProps) {
 
   const handleTimeout = useCallback(() => {
     if (phase !== 'playing' || !currentQuestion) return;
+    setQuestionTimes((prev) => [...prev, null]);
     const center = getEntityCenter(currentQuestion.entity.geometry);
     const newScore = {
       ...score,
@@ -193,6 +212,7 @@ function AppCore({ isSignedIn, displayName, getAuthToken }: AppCoreProps) {
     setClickedLngLat(null);
     setShowConfetti(false);
     setMapResetToken((n) => n + 1);
+    questionStartRef.current = performance.now();
     setPhase('playing');
   }, [currentIndex, questions, config.questionCount, entities]);
 
@@ -321,6 +341,8 @@ function AppCore({ isSignedIn, displayName, getAuthToken }: AppCoreProps) {
               config={config}
               isSignedIn={isSignedIn}
               getAuthToken={getAuthToken}
+              sessionId={sessionId}
+              questionTimes={questionTimes}
               defaultDisplayName={displayName}
               onRestart={handleRestart}
               onNewConfig={handleNewConfig}

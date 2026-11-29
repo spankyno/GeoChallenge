@@ -9,6 +9,10 @@ interface SummaryPanelProps {
   config: GameConfig;
   isSignedIn: boolean;
   getAuthToken?: () => Promise<string | null>;
+  /** Sesión de partida emitida por el servidor (necesaria para guardar el récord) */
+  sessionId: string | null;
+  /** Tiempo por pregunta en ms; null = tiempo agotado */
+  questionTimes: Array<number | null>;
   defaultDisplayName: string | null;
   onRestart: () => void;
   onNewConfig: () => void;
@@ -19,6 +23,8 @@ export function SummaryPanel({
   config,
   isSignedIn,
   getAuthToken,
+  sessionId,
+  questionTimes,
   defaultDisplayName,
   onRestart,
   onNewConfig,
@@ -41,6 +47,10 @@ export function SummaryPanel({
   }, [isSignedIn, defaultDisplayName]);
 
   const handleSave = async () => {
+    if (!sessionId) {
+      setSaveError('Esta partida no tiene sesión del servidor, así que no puede entrar en el ranking.');
+      return;
+    }
     setSaving(true);
     setSaveError(null);
     setSaveInfo(null);
@@ -64,7 +74,7 @@ export function SummaryPanel({
       }
     }
     const result = await submitScore({
-      ...scorePayloadFromGame(config, score, name, authToken ?? undefined),
+      ...scorePayloadFromGame(config, score, name, authToken ?? undefined, sessionId, questionTimes),
     });
     setSaving(false);
 
@@ -152,7 +162,7 @@ export function SummaryPanel({
           )}
           <button
             type="button"
-            disabled={saved || saving || score.timedOut}
+            disabled={saved || saving || score.timedOut || !sessionId}
             onClick={handleSave}
             className={`w-full py-2 rounded-lg text-sm font-medium transition ${
               saved

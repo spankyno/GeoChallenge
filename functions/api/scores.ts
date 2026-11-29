@@ -2,16 +2,31 @@ import { clientIp, consumeRateLimit, digest, json, verifyClerkToken, type Env } 
 
 const TOP_N = 100;
 const MAX_BODY_BYTES = 8 * 1024;
-const ALLOWED_THEMES = new Set(['countries', 'capitals', 'rivers', 'provinces', 'geo_features', 'cities', 'mountains', 'lakes']);
+const UUID_RE = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 
-function parseThemes(value: unknown): string[] | null {
-  let parsed = value;
-  if (typeof value === 'string') {
-    try { parsed = JSON.parse(value); } catch { return null; }
-  }
-  if (!Array.isArray(parsed) || parsed.length < 1 || parsed.length > 8) return null;
-  if (!parsed.every((item) => typeof item === 'string' && ALLOWED_THEMES.has(item))) return null;
-  return [...new Set(parsed)];
+// Reglas de tiempo (deben coincidir con QUESTION_TIME_SEC del cliente)
+const QUESTION_LIMIT_MS = 15_000;
+const TIME_GRACE_MS = 1_500;      // latencia de render / reloj del navegador
+const MIN_QUESTION_MS = 400;      // por debajo de esto no hay humano posible
+const CLOCK_SLACK_MS = 3_000;     // holgura entre reloj del servidor y suma de tiempos
+const SESSION_TTL_MS = 6 * 60 * 60 * 1000;
+const ENDLESS_MAX_TOTAL = 500;    // tope en modo infinito
+
+interface SessionRow {
+  id: string;
+  created_at: number;
+  clerk_user_id: string | null;
+  game_mode: 'precise' | 'distance';
+  difficulty: number;
+  themes: string;
+  question_count: number;
+  used: number;
+}
+
+/** Máximo de puntos posibles según el motor (src/game/engine.ts). */
+function maxPossibleScore(mode: 'precise' | 'distance', difficulty: number, correct: number, total: number): number {
+  if (mode === 'precise') return correct * (100 + difficulty * 15 + 50); // base + dificultad + racha máx.
+  return total * (100 + difficulty * 20);                                // distancia 0 km
 }
 
 export const onRequestGet: PagesFunction<Env> = async ({ request, env }) => {
@@ -38,6 +53,9 @@ export const onRequestGet: PagesFunction<Env> = async ({ request, env }) => {
 export const onRequestPost: PagesFunction<Env> = async ({ request, env }) => {
   if (!env.DB) return json({ error: 'Servicio temporalmente no disponible' }, 503);
   if (request.method !== 'POST') return json({ error: 'Método no permitido' }, 405, { Allow: 'POST' });
+  const origin = request.headers.get('Origin');
+  if (origin && origin !== new URL(request.url).origin) return json({ error: 'Origen no permitido' }, 403);
+  if (request.headers.get('Sec-Fetch-Site') === 'cross-site') return json({ error: 'Origen no permitido' }, 403);
   if (!request.headers.get('content-type')?.toLowerCase().includes('application/json')) {
     return json({ error: 'Content-Type debe ser application/json' }, 415);
   }
@@ -63,32 +81,64 @@ export const onRequestPost: PagesFunction<Env> = async ({ request, env }) => {
   } catch { return json({ error: 'JSON inválido' }, 400); }
 
   let clerkUserId: string | null = null;
-  try { clerkUserId = await verifyClerkToken(request, env.CLERK_JWT_PUBLIC_KEY); }
+  try { clerkUserId = await verifyClerkToken(request, env); }
   catch (error) {
     if (String(error).includes('AUTH_NOT_CONFIGURED')) return json({ error: 'Autenticación no configurada en el servidor' }, 503);
     return json({ error: 'Sesión no válida. Vuelve a iniciar sesión.' }, 401);
   }
   // El identificador de usuario nunca se acepta desde el cuerpo: solo procede del JWT verificado.
 
-  const mode = body.game_mode;
+  // ── Sesión de partida emitida por /api/plays ───────────────────────────
+  const sessionId = body.session_id;
+  if (typeof sessionId !== 'string' || !UUID_RE.test(sessionId)) {
+    return json({ error: 'Falta la sesión de partida. Inicia una partida nueva.' }, 400);
+  }
+  let session: SessionRow | null;
+  try {
+    session = await env.DB.prepare('SELECT * FROM game_sessions WHERE id = ?').bind(sessionId).first<SessionRow>();
+  } catch (error) {
+    console.error('Session lookup failed', error);
+    return json({ error: 'No se pudo validar la partida' }, 503);
+  }
+  if (!session) return json({ error: 'Sesión de partida no válida' }, 400);
+  if (session.used) return json({ error: 'Esta partida ya se guardó' }, 409);
+  const now = Date.now();
+  if (now - session.created_at > SESSION_TTL_MS) return json({ error: 'La sesión de partida ha caducado' }, 400);
+  if ((session.clerk_user_id ?? null) !== clerkUserId) return json({ error: 'La partida pertenece a otro usuario' }, 403);
+
+  // Modo, dificultad y temáticas salen SIEMPRE de la sesión, nunca del cuerpo.
+  const mode = session.game_mode;
+  const difficulty = session.difficulty;
+  const themes = JSON.parse(session.themes) as string[];
+
   const score = body.score;
-  const difficulty = body.difficulty;
   const correct = body.correct;
   const total = body.total;
   const hints = body.hints_used ?? 0;
-  const themes = parseThemes(body.themes);
-  if (mode !== 'precise' && mode !== 'distance') return json({ error: 'Modo de juego inválido' }, 400);
-  if (!Number.isSafeInteger(score) || Number(score) < 0 || Number(score) > 1_000_000) return json({ error: 'Puntuación inválida' }, 400);
-  if (!Number.isInteger(difficulty) || Number(difficulty) < 1 || Number(difficulty) > 5) return json({ error: 'Dificultad inválida' }, 400);
-  if (!Number.isInteger(total) || Number(total) < 1 || Number(total) > 5000) return json({ error: 'Número de preguntas inválido' }, 400);
+  const maxTotal = session.question_count > 0 ? session.question_count : ENDLESS_MAX_TOTAL;
+  if (!Number.isInteger(total) || Number(total) < 1 || Number(total) > maxTotal) return json({ error: 'Número de preguntas inválido' }, 400);
   if (!Number.isInteger(correct) || Number(correct) < 0 || Number(correct) > Number(total)) return json({ error: 'Número de aciertos inválido' }, 400);
+  if (!Number.isSafeInteger(score) || Number(score) < 0 || Number(score) > 1_000_000) return json({ error: 'Puntuación inválida' }, 400);
   if (!Number.isInteger(hints) || Number(hints) < 0 || Number(hints) > Number(total)) return json({ error: 'Número de ayudas inválido' }, 400);
-  if (!themes) return json({ error: 'Temáticas inválidas' }, 400);
 
-  // Límites matemáticos del motor actual: evita puntuaciones imposibles por encima del máximo por pregunta.
-  const maxPerQuestion = mode === 'precise' ? 225 : 200;
-  const maxScore = Number(total) * maxPerQuestion;
-  if (Number(score) > maxScore || (mode === 'precise' && Number(score) > Number(correct) * maxPerQuestion)) {
+  // ── Tiempos por pregunta ──────────────────────────────────────────────
+  const times = body.question_times_ms;
+  if (!Array.isArray(times) || times.length !== Number(total)) return json({ error: 'Tiempos de partida inválidos' }, 400);
+  if (times.some((t) => t === null)) {
+    return json({ error: 'No se puede guardar: se agotó el tiempo en al menos una pregunta' }, 400);
+  }
+  let sumMs = 0;
+  for (const t of times) {
+    if (!Number.isInteger(t) || Number(t) < MIN_QUESTION_MS || Number(t) > QUESTION_LIMIT_MS + TIME_GRACE_MS) {
+      return json({ error: 'Tiempos de partida no válidos' }, 400);
+    }
+    sumMs += Number(t);
+  }
+  // Los tiempos declarados no pueden sumar más que el reloj real transcurrido desde que el servidor abrió la partida.
+  if (sumMs > now - session.created_at + CLOCK_SLACK_MS) return json({ error: 'Tiempos de partida incoherentes' }, 400);
+
+  // ── Puntuación coherente con el motor ─────────────────────────────────
+  if (Number(score) > maxPossibleScore(mode, difficulty, Number(correct), Number(total))) {
     return json({ error: 'La puntuación no es coherente con los resultados declarados' }, 400);
   }
 
@@ -106,6 +156,10 @@ export const onRequestPost: PagesFunction<Env> = async ({ request, env }) => {
         return json({ ok: false, rejected: true, inTop100: false, message: 'Puntuación fuera del top 100', threshold: worst.score });
       }
     }
+
+    // Consumir la sesión (un solo uso): si otra petición ya la gastó, changes = 0.
+    const consumed = await env.DB.prepare('UPDATE game_sessions SET used = 1 WHERE id = ? AND used = 0').bind(sessionId).run();
+    if (Number(consumed.meta?.changes ?? 0) !== 1) return json({ error: 'Esta partida ya se guardó' }, 409);
 
     // D1 batch ejecuta inserción y poda dentro de una transacción.
     const batch = await env.DB.batch([

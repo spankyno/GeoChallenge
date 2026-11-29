@@ -1,6 +1,11 @@
 export interface Env {
   DB: D1Database;
   CLERK_JWT_PUBLIC_KEY?: string;
+  /** Opcional. Emisor esperado del JWT (p. ej. https://tu-instancia.clerk.accounts.dev). */
+  CLERK_ISSUER?: string;
+  /** Opcional. Orígenes permitidos para el claim `azp`, separados por comas
+   *  (p. ej. https://geochallenge.pages.dev). */
+  CLERK_AUTHORIZED_PARTIES?: string;
 }
 
 export function json(data: unknown, status = 200, extra: HeadersInit = {}) {
@@ -45,7 +50,8 @@ function decodeBase64Url(value: string): Uint8Array {
   return Uint8Array.from(binary, (char) => char.charCodeAt(0));
 }
 
-export async function verifyClerkToken(request: Request, publicKey?: string): Promise<string | null> {
+export async function verifyClerkToken(request: Request, env: Env): Promise<string | null> {
+  const publicKey = env.CLERK_JWT_PUBLIC_KEY;
   const authorization = request.headers.get('Authorization');
   if (!authorization?.startsWith('Bearer ')) return null;
   if (!publicKey) throw new Error('AUTH_NOT_CONFIGURED');
@@ -55,12 +61,17 @@ export async function verifyClerkToken(request: Request, publicKey?: string): Pr
   if (parts.length !== 3) throw new Error('INVALID_TOKEN');
   const header = JSON.parse(new TextDecoder().decode(decodeBase64Url(parts[0]))) as { alg?: string };
   const payload = JSON.parse(new TextDecoder().decode(decodeBase64Url(parts[1]))) as {
-    sub?: string; exp?: number; nbf?: number;
+    sub?: string; exp?: number; nbf?: number; iss?: string; azp?: string;
   };
   if (header.alg !== 'RS256' || !payload.sub || !payload.exp || payload.exp <= Math.floor(Date.now() / 1000)) {
     throw new Error('INVALID_TOKEN');
   }
   if (payload.nbf && payload.nbf > Math.floor(Date.now() / 1000)) throw new Error('INVALID_TOKEN');
+  // Emisor: evita aceptar tokens de otra instancia de Clerk que compartan clave.
+  if (env.CLERK_ISSUER && payload.iss !== env.CLERK_ISSUER.replace(/\/+$/, '')) throw new Error('INVALID_TOKEN');
+  // azp (origen que pidió el token): si está presente y hay lista configurada, debe estar en ella.
+  const allowedParties = (env.CLERK_AUTHORIZED_PARTIES ?? '').split(',').map((v) => v.trim()).filter(Boolean);
+  if (allowedParties.length > 0 && payload.azp && !allowedParties.includes(payload.azp)) throw new Error('INVALID_TOKEN');
 
   const pem = publicKey.replace(/-----BEGIN PUBLIC KEY-----|-----END PUBLIC KEY-----|\s/g, '');
   const key = await crypto.subtle.importKey(

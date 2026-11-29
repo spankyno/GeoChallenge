@@ -45,7 +45,8 @@ Usuario por defecto: **Anónimo** (auth más adelante).
 
 API:
 - `GET /api/scores?limit=20`
-- `POST /api/scores` — body JSON con score, game_mode, difficulty, themes, username…
+- `POST /api/plays` — abre una partida (config: game_mode, difficulty, themes, question_count) y devuelve `session_id`
+- `POST /api/scores` — body JSON con `session_id`, score, correct, total, question_times_ms, username…
 
 ## Despliegue Cloudflare Pages
 
@@ -106,10 +107,15 @@ npx wrangler d1 execute geo-challenge-db --remote --file=./migrations/0002_clerk
 # 3. GET
 curl -s "https://TU-DOMINIO.pages.dev/api/scores?limit=5"
 
-# 4. POST de prueba
+# 4. POST de prueba: ahora requiere una sesión de partida (un solo uso)
+SID=$(curl -s -X POST "https://TU-DOMINIO.pages.dev/api/plays" \
+  -H "Content-Type: application/json" \
+  -d '{"game_mode":"precise","difficulty":2,"themes":["countries"],"question_count":5}' | sed -E 's/.*"session_id":"([^"]+)".*/\1/')
+# Espera ≥ 3 s: los tiempos declarados no pueden sumar más que el tiempo real transcurrido
+sleep 4
 curl -s -X POST "https://TU-DOMINIO.pages.dev/api/scores" \
   -H "Content-Type: application/json" \
-  -d '{"username":"TestD1","game_mode":"precise","difficulty":2,"themes":"[\"countries\"]","score":100,"correct":2,"total":5,"hints_used":0}'
+  -d "{\"session_id\":\"$SID\",\"score\":100,\"correct\":1,\"total\":5,\"hints_used\":0,\"question_times_ms\":[900,900,900,900,900]}"
 
 # 5. Debe devolver 201 y el GET mostrar la fila
 ```
@@ -137,7 +143,7 @@ Las puntuaciones de usuarios autenticados se asocian exclusivamente al `sub` del
 ### Límites y alcance anti-trampas
 
 - `POST /api/scores`: máximo 8 envíos por IP y minuto, tamaño JSON limitado, validación estricta de campos y comprobaciones de coherencia de puntuación.
-- `POST /api/plays`: máximo 5 partidas diarias de invitado por IP, registrado en D1. Es un límite compartido por usuarios que salen a Internet con la misma IP.
+- `POST /api/plays`: emite la sesión de partida (de un solo uso, caduca a las 6 h) y aplica el límite de 5 partidas diarias de invitado por IP, registrado en D1. Es un límite compartido por usuarios que salen a Internet con la misma IP.
 - La API no confía en el identificador de usuario recibido del cliente.
 - La inserción y poda del top 100 se ejecutan mediante un batch transaccional de D1.
 
