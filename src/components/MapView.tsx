@@ -1,9 +1,10 @@
-import { useEffect, useRef } from 'react';
+import { useEffect, useRef, useState } from 'react';
 import maplibregl from 'maplibre-gl';
 import 'maplibre-gl/dist/maplibre-gl.css';
 import type { GeoEntity } from '../types/geo';
 import { toFeatureCollection } from '../data/mockData';
-import { getEntityCenter } from '../game/geometry';
+import { getEntityBounds, getEntityCenter } from '../game/geometry';
+import { BASE_STYLE, attachBasemapGuard, type BasemapStatus } from '../map/basemapGuard';
 
 interface MapViewProps {
   entities: GeoEntity[];
@@ -11,6 +12,8 @@ interface MapViewProps {
   clickedLngLat?: [number, number] | null;
   /** true = acierto (confeti en App); false = fallo → destello del punto correcto */
   wasCorrect?: boolean | null;
+  /** true = la pregunta acabó por tiempo: se resalta la respuesta sin marcador de clic */
+  timedOut?: boolean;
   /** Siluetas de países de fondo (p. ej. modo ríos) — no son clicables de pregunta */
   countryOutlines?: GeoEntity[];
   onMapClick: (lng: number, lat: number) => void;
@@ -20,36 +23,6 @@ interface MapViewProps {
 }
 
 const WORLD = { center: [0, 20] as [number, number], zoom: 1.8 };
-
-/**
- * Mapa base mudo (sin nombres de países).
- * Esri World Shaded Relief — relieve sombreado, sin etiquetas.
- * Alternativa CartoDB PositronNoLabels si hace falta:
- *   https://{s}.basemaps.cartocdn.com/light_nolabels/{z}/{x}/{y}.png
- */
-const MUTE_BASE_STYLE = {
-  version: 8 as const,
-  sources: {
-    basemap: {
-      type: 'raster' as const,
-      tiles: [
-        'https://server.arcgisonline.com/ArcGIS/rest/services/World_Shaded_Relief/MapServer/tile/{z}/{y}/{x}',
-      ],
-      tileSize: 256,
-      attribution: 'Tiles © Esri — World Shaded Relief',
-      maxzoom: 13,
-    },
-  },
-  layers: [
-    {
-      id: 'basemap',
-      type: 'raster' as const,
-      source: 'basemap',
-      minzoom: 0,
-      maxzoom: 13,
-    },
-  ],
-};
 
 function ensureSources(map: maplibregl.Map) {
   if (!map.getSource('country-outlines')) {
@@ -250,11 +223,29 @@ function fitClickAndAnswer(
   );
 }
 
+/** Encuadra la respuesta cuando no hay clic del jugador (tiempo agotado) */
+function fitEntity(map: maplibregl.Map, geometry: Parameters<typeof getEntityBounds>[0]) {
+  const [minLng, minLat, maxLng, maxLat] = getEntityBounds(geometry);
+  map.stop();
+  if (maxLng - minLng < 0.5 && maxLat - minLat < 0.5) {
+    map.easeTo({ center: [(minLng + maxLng) / 2, (minLat + maxLat) / 2], zoom: 5, duration: 700 });
+    return;
+  }
+  map.fitBounds(
+    [
+      [minLng, minLat],
+      [maxLng, maxLat],
+    ],
+    { padding: { top: 80, bottom: 140, left: 48, right: 48 }, maxZoom: 6, duration: 800 }
+  );
+}
+
 export function MapView({
   entities,
   highlightedEntity,
   clickedLngLat,
   wasCorrect = null,
+  timedOut = false,
   countryOutlines = [],
   onMapClick,
   interactive,
@@ -265,8 +256,12 @@ export function MapView({
   const onClickRef = useRef(onMapClick);
   const interactiveRef = useRef(interactive);
   const readyRef = useRef(false);
-  onClickRef.current = onMapClick;
-  interactiveRef.current = interactive;
+  const [basemap, setBasemap] = useState<BasemapStatus>('primary');
+  // Patrón "última callback": los listeners de MapLibre leen siempre el valor vigente
+  useEffect(() => {
+    onClickRef.current = onMapClick;
+    interactiveRef.current = interactive;
+  });
 
   // ── Init mapa ──────────────────────────────────────────────
   useEffect(() => {
@@ -274,7 +269,7 @@ export function MapView({
 
     const map = new maplibregl.Map({
       container: containerRef.current,
-      style: MUTE_BASE_STYLE as any,
+      style: BASE_STYLE,
       center: WORLD.center,
       zoom: WORLD.zoom,
     });
@@ -294,9 +289,13 @@ export function MapView({
       onClickRef.current(lng, lat);
     });
 
+    // Si el mapa base falla de forma sostenida, cambia solo a un respaldo
+    const detachGuard = attachBasemapGuard(map, setBasemap);
+
     mapRef.current = map;
     return () => {
       readyRef.current = false;
+      detachGuard();
       map.remove();
       mapRef.current = null;
     };
@@ -353,7 +352,7 @@ export function MapView({
       ensureSources(map);
 
       // Solo en fase de respuesta
-      if (!highlightedEntity || !clickedLngLat) {
+      if (!highlightedEntity || (!clickedLngLat && !timedOut)) {
         return;
       }
 
@@ -391,13 +390,15 @@ export function MapView({
 
       clickSrc.setData({
         type: 'FeatureCollection',
-        features: [
-          {
-            type: 'Feature',
-            properties: {},
-            geometry: { type: 'Point', coordinates: clickedLngLat },
-          },
-        ],
+        features: clickedLngLat
+          ? [
+              {
+                type: 'Feature',
+                properties: {},
+                geometry: { type: 'Point', coordinates: clickedLngLat },
+              },
+            ]
+          : [],
       });
 
       // Destello en el centro de la respuesta (sobre todo si falló o es zona pequeña)
@@ -426,13 +427,14 @@ export function MapView({
       }
 
       requestAnimationFrame(() => {
-        fitClickAndAnswer(map, clickedLngLat, answerCenter);
+        if (clickedLngLat) fitClickAndAnswer(map, clickedLngLat, answerCenter);
+        else fitEntity(map, highlightedEntity.geometry);
       });
     };
 
     if (readyRef.current || map.isStyleLoaded()) run();
     else map.once('load', run);
-  }, [highlightedEntity, clickedLngLat, wasCorrect]);
+  }, [highlightedEntity, clickedLngLat, wasCorrect, timedOut]);
 
   // ── Cursor ─────────────────────────────────────────────────
   useEffect(() => {
@@ -442,10 +444,22 @@ export function MapView({
   }, [interactive]);
 
   return (
-    <div
-      ref={containerRef}
-      className="w-full h-full rounded-lg overflow-hidden shadow-inner"
-      style={{ minHeight: 400 }}
-    />
+    <div className="relative w-full h-full">
+      <div
+        ref={containerRef}
+        className="w-full h-full rounded-lg overflow-hidden shadow-inner"
+        style={{ minHeight: 400 }}
+      />
+      {basemap !== 'primary' && (
+        <div
+          role="status"
+          className="absolute left-3 top-3 z-10 max-w-xs rounded-lg border border-amber-200 bg-amber-50/95 px-3 py-1.5 text-xs text-amber-900 shadow pointer-events-none"
+        >
+          {basemap === 'fallback'
+            ? 'El relieve no está disponible: se usa un mapa base alternativo.'
+            : 'No se pudo cargar ningún mapa base. Puedes seguir jugando sin fondo.'}
+        </div>
+      )}
+    </div>
   );
 }

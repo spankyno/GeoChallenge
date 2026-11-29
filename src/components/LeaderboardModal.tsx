@@ -5,15 +5,15 @@ import { fetchLeaderboard } from '../api/scores';
 interface LeaderboardModalProps {
   open: boolean;
   onClose: () => void;
-  /** Resaltar esta puntuación recién guardada */
-  highlightScore?: number | null;
+  /** Id (fila de D1) de la puntuación recién guardada, para resaltarla */
+  highlightId?: number | null;
   title?: string;
 }
 
 export function LeaderboardModal({
   open,
   onClose,
-  highlightScore,
+  highlightId,
   title = 'Top 100 puntuaciones',
 }: LeaderboardModalProps) {
   const [rows, setRows] = useState<ScoreRow[]>([]);
@@ -71,10 +71,7 @@ export function LeaderboardModal({
               </thead>
               <tbody>
                 {rows.map((row, i) => {
-                  const isHi =
-                    highlightScore != null && row.score === highlightScore && i < 3
-                      ? true
-                      : highlightScore != null && row.score === highlightScore;
+                  const isHi = highlightId != null && row.id === highlightId;
                   return (
                     <tr
                       key={row.id ?? i}

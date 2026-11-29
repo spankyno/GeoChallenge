@@ -1,7 +1,7 @@
 import { useEffect, useState } from 'react';
-import type { GameConfig, GameScore, ScoreRow } from '../types/geo';
+import type { GameConfig, GameScore } from '../types/geo';
 import { THEMES } from '../types/geo';
-import { fetchLeaderboard, scorePayloadFromGame, submitScore } from '../api/scores';
+import { scorePayloadFromGame, submitScore } from '../api/scores';
 import { LeaderboardModal } from './LeaderboardModal';
 
 interface SummaryPanelProps {
@@ -36,6 +36,7 @@ export function SummaryPanel({
     isSignedIn ? defaultDisplayName || 'Jugador' : 'Anónimo'
   );
   const [saved, setSaved] = useState(false);
+  const [savedId, setSavedId] = useState<number | null>(null);
   const [saving, setSaving] = useState(false);
   const [saveError, setSaveError] = useState<string | null>(null);
   const [saveInfo, setSaveInfo] = useState<string | null>(null);
@@ -92,6 +93,7 @@ export function SummaryPanel({
       return;
     }
     setSaved(true);
+    setSavedId(result.id ?? null);
     setRank(result.rank ?? null);
     setSaveInfo(
       result.rank
@@ -211,7 +213,7 @@ export function SummaryPanel({
       <LeaderboardModal
         open={showBoard}
         onClose={() => setShowBoard(false)}
-        highlightScore={saved ? score.points : null}
+        highlightId={saved ? savedId : null}
       />
     </>
   );

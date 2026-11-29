@@ -26,7 +26,10 @@ export function QuestionTimer({
   const pausedLeftRef = useRef<number | null>(null);
   const firedRef = useRef(false);
   const onTimeoutRef = useRef(onTimeout);
-  onTimeoutRef.current = onTimeout;
+  // Patrón "última callback": se actualiza tras el render, no durante él
+  useEffect(() => {
+    onTimeoutRef.current = onTimeout;
+  });
 
   // Reinicio al activar / nueva pregunta
   useEffect(() => {

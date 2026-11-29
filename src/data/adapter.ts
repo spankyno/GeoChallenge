@@ -29,7 +29,7 @@ export const DEFAULT_MAPPINGS: Record<ThemeId, PropertyMapping> = {
     filter: { field: 'FEATURECLA', values: ['Admin-0 capital', 'Admin-0 capital alt'] },
   },
   provinces: {
-    // Natural Earth 50m admin_1 (~294 subdivisiones principales: estados EE.UU., oblasts, etc.)
+    // Natural Earth admin_1: ~2.000 subdivisiones en ~100 países (estados, regiones, oblasts…)
     nameFields: ['name_es', 'NAME_ES', 'name', 'NAME', 'name_en'],
     nameAltFields: ['name_en', 'name', 'name_local'],
     codeFields: ['adm1_code', 'ADM1_CODE', 'iso_3166_2', 'postal'],

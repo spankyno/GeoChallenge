@@ -71,6 +71,8 @@ export interface GeoEntity {
   nameAlt?: string;
   subtype?: string;
   code?: string;
+  /** Contexto para desambiguar homónimos (p. ej. el país de una provincia) */
+  parentName?: string;
   geometry: Geometry;
   rawProperties?: Record<string, unknown>;
 }
@@ -98,6 +100,8 @@ export interface AnswerResult {
   clickedLngLat: [number, number];
   entity: GeoEntity;
   scoreMode: ScoreMode;
+  /** true si la pregunta terminó por tiempo agotado (no hubo clic del jugador) */
+  timedOut?: boolean;
 }
 
 export interface GameScore {

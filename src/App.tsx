@@ -1,6 +1,5 @@
-import { useState, useCallback, useMemo, useRef } from 'react';
+import { lazy, Suspense, useState, useCallback, useMemo, useRef } from 'react';
 import { useAuth, useUser } from '@clerk/react';
-import { MapView } from './components/MapView';
 import { SetupPanel } from './components/SetupPanel';
 import { QuestionPanel } from './components/QuestionPanel';
 import { SummaryPanel } from './components/SummaryPanel';
@@ -8,6 +7,9 @@ import { AuthBar, AuthBarDisabled } from './components/AuthBar';
 import { Confetti } from './components/Confetti';
 import { LeaderboardModal } from './components/LeaderboardModal';
 import { Footer } from './components/Footer';
+
+// maplibre-gl es el grueso del bundle: se descarga en un chunk aparte mientras se pinta la interfaz
+const MapView = lazy(() => import('./components/MapView').then((m) => ({ default: m.MapView })));
 import { AboutPage } from './components/AboutPage';
 import { PrivacyPage } from './components/PrivacyPage';
 import type { GameConfig, Question, AnswerResult, GameScore, GeoEntity } from './types/geo';
@@ -77,6 +79,7 @@ function AppCore({ isSignedIn, displayName, getAuthToken }: AppCoreProps) {
   const [page, setPage] = useState<Page>('game');
   const [countryOutlines, setCountryOutlines] = useState<GeoEntity[]>([]);
   const [limitMsg, setLimitMsg] = useState<string | null>(null);
+  const [roundNotice, setRoundNotice] = useState<string | null>(null);
   // Sesión de partida del servidor + tiempos por pregunta (null = tiempo agotado)
   const [sessionId, setSessionId] = useState<string | null>(null);
   const [questionTimes, setQuestionTimes] = useState<Array<number | null>>([]);
@@ -110,6 +113,13 @@ function AppCore({ isSignedIn, displayName, getAuthToken }: AppCoreProps) {
         setCountryOutlines([]);
       }
       const qs = generateQuestions(loaded, config.questionCount);
+      // Si hay menos elementos que preguntas pedidas, la ronda se acorta (y se avisa)
+      const effectiveCount = config.questionCount > 0 ? qs.length : 0;
+      setRoundNotice(
+        config.questionCount > 0 && qs.length < config.questionCount
+          ? `Solo hay ${qs.length} elementos para esta selección: la ronda tendrá ${qs.length} preguntas en lugar de ${config.questionCount}.`
+          : null
+      );
       // El servidor abre la partida: aplica el límite de invitado (D1) y emite el session_id
       let authToken: string | undefined;
       if (isSignedIn) {
@@ -120,7 +130,7 @@ function AppCore({ isSignedIn, displayName, getAuthToken }: AppCoreProps) {
           return;
         }
       }
-      const session = await startGameSession(config, authToken);
+      const session = await startGameSession({ ...config, questionCount: effectiveCount }, authToken);
       if (!session.allowed) {
         setLimitMsg(
           session.message ||
@@ -189,9 +199,10 @@ function AppCore({ isSignedIn, displayName, getAuthToken }: AppCoreProps) {
       clickedLngLat: center,
       entity: currentQuestion.entity,
       scoreMode: config.scoreMode,
+      timedOut: true,
     });
-    // Marcamos el centro de la respuesta para que el mapa resalte la geometría
-    setClickedLngLat(center);
+    // Sin clic del jugador: el mapa resalta la respuesta y no pinta marcador de clic
+    setClickedLngLat(null);
     setShowConfetti(false);
     setPhase('feedback');
   }, [phase, currentQuestion, score, config.scoreMode]);
@@ -258,11 +269,13 @@ function AppCore({ isSignedIn, displayName, getAuthToken }: AppCoreProps) {
   return (
     <div className="h-full w-full relative bg-slate-100 pb-12">
       <div className="absolute inset-0">
+        <Suspense fallback={<div className="w-full h-full bg-slate-200" aria-hidden="true" />}>
         <MapView
           entities={mapEntities}
           highlightedEntity={result?.entity ?? null}
           clickedLngLat={clickedLngLat}
           wasCorrect={result ? result.correct : null}
+          timedOut={!!result?.timedOut}
           countryOutlines={
             currentQuestion?.entity.theme === 'rivers' ? countryOutlines : []
           }
@@ -270,6 +283,7 @@ function AppCore({ isSignedIn, displayName, getAuthToken }: AppCoreProps) {
           interactive={phase === 'playing'}
           viewResetKey={mapResetToken}
         />
+        </Suspense>
       </div>
 
       {HAS_CLERK ? <AuthBar /> : <AuthBarDisabled />}
@@ -327,7 +341,8 @@ function AppCore({ isSignedIn, displayName, getAuthToken }: AppCoreProps) {
               score={score}
               config={config}
               questionIndex={currentIndex}
-              totalQuestions={config.questionCount}
+              totalQuestions={config.questionCount > 0 ? questions.length : 0}
+              notice={roundNotice}
               timerActive={phase === 'playing'}
               onTimeout={handleTimeout}
               onNext={handleNext}

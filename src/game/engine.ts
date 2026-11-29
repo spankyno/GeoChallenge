@@ -49,7 +49,8 @@ function buildPrompt(entity: GeoEntity): string {
     case 'rivers':
       return `Señala el río: ${entity.name}`;
     case 'provinces':
-      return `Señala la provincia/estado: ${entity.name}`;
+      // Muchos nombres se repiten entre países (Central, Norte, Amazonas…): incluir el país
+      return `Señala la provincia/estado: ${entity.name}${entity.parentName ? ` (${entity.parentName})` : ''}`;
     case 'geo_features':
       return `Señala: ${entity.name}${entity.subtype ? ` (${entity.subtype})` : ''}`;
     default:

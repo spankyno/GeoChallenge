@@ -152,3 +152,33 @@ Las puntuaciones de usuarios autenticados se asocian exclusivamente al `sub` del
 ### Cabeceras HTTP
 
 El archivo `public/_headers` se copia a `dist/_headers` durante el build e incluye CSP y cabeceras anti-clickjacking, MIME sniffing y referrer. Si Clerk o el mapa dejan de cargar por cambios en sus dominios/CDN, ajusta explícitamente las directivas CSP; evita eliminar toda la política.
+
+## Calidad: lint, tipos y tests
+
+```bash
+npm run check       # lint + tipos + tests (lo mismo que ejecuta CI)
+npm run lint        # oxlint (config en .oxlintrc.json)
+npm run typecheck   # tsc -b (app, configuración de Vite y tests)
+npm test            # vitest run
+npm run test:watch
+```
+
+Requiere **Node ≥ 22.12** (`.node-version` lo fija para Cloudflare Pages).
+
+| Tests | Qué cubren |
+|---|---|
+| `src/game/geometry.test.ts` | Acierto por polígono/punto/línea, radio mínimo en zonas pequeñas, centros (antimeridiano, ultramar) y datos reales de Natural Earth |
+| `src/game/engine.test.ts` | Preguntas, prompts, puntuación y rachas; cotas de coherencia con el servidor |
+| `src/data/loader.test.ts` | Caché, carga en paralelo, desambiguación de provincias |
+| `src/map/basemapGuard.test.ts` | Cambio automático de mapa base ante fallos de teselas |
+| `functions/api/api.test.ts` | `/api/plays` y `/api/scores` de extremo a extremo (SQLite con las migraciones reales, JWT RS256) |
+
+## Rendimiento
+
+- `vite.config.ts` separa `react`, `clerk` y `maplibre` en chunks propios; `MapView` se importa con `React.lazy`, así que MapLibre (~800 KB) no bloquea el primer pintado.
+- `public/_headers`: `/assets/*` (con hash) se cachea como inmutable y `/data/*` 1 día con revalidación en segundo plano.
+- El cargador (`src/data/loader.ts`) descarga las temáticas en paralelo y guarda en memoria cada GeoJSON ya procesado.
+
+## Mapa base y fallos de red
+
+El mapa base es Esri World Shaded Relief. Si falla de forma sostenida (CSP, bloqueador, caída), `src/map/basemapGuard.ts` cambia solo a CARTO `light_nolabels` y avisa con un aviso discreto; si tampoco carga, el juego sigue con un fondo liso.

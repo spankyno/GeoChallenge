@@ -9,6 +9,8 @@ interface QuestionPanelProps {
   config: GameConfig;
   questionIndex: number;
   totalQuestions: number;
+  /** Aviso informativo de la ronda (se muestra en la primera pregunta) */
+  notice?: string | null;
   timerActive: boolean;
   onTimeout: () => void;
   onNext: () => void;
@@ -22,6 +24,7 @@ export function QuestionPanel({
   config,
   questionIndex,
   totalQuestions,
+  notice,
   timerActive,
   onTimeout,
   onNext,
@@ -62,6 +65,12 @@ export function QuestionPanel({
         </div>
       </div>
 
+      {notice && questionIndex === 0 && (
+        <div className="text-xs text-sky-800 bg-sky-50 border border-sky-200 rounded-lg px-2 py-1.5">
+          {notice}
+        </div>
+      )}
+
       {score.timedOut && (
         <div className="text-xs text-amber-800 bg-amber-50 border border-amber-200 rounded-lg px-2 py-1.5">
           Tiempo agotado en al menos una pregunta: no podrás guardar el récord.
@@ -84,7 +93,7 @@ export function QuestionPanel({
           }`}
         >
           <div className="font-semibold text-lg">
-            {result.distanceKm === undefined && !result.correct && result.pointsEarned === 0
+            {result.timedOut
               ? '¡Tiempo agotado!'
               : result.scoreMode === 'distance'
                 ? result.pointsEarned > 0
@@ -101,6 +110,9 @@ export function QuestionPanel({
           </div>
           <div className="text-sm mt-1 text-slate-700">
             <strong>{result.entity.name}</strong>
+            {result.entity.parentName && (
+              <span className="text-slate-500"> · {result.entity.parentName}</span>
+            )}
             {result.entity.subtype && (
               <span className="text-slate-500"> · {result.entity.subtype}</span>
             )}

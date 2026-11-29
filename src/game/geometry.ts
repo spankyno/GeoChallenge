@@ -19,6 +19,57 @@ export function toleranceForDifficulty(
   return baseKm * factors[difficulty];
 }
 
+/**
+ * Radio mínimo de acierto (km) para zonas pequeñas, por dificultad (1 fácil … 5 difícil).
+ * Al zoom inicial del mapa 1 px ≈ 22 km en el ecuador, así que sin esto Mónaco, Malta o
+ * Singapur serían imposibles. Solo se aplica a polígonos más pequeños que ese radio;
+ * los grandes siguen exigiendo clic dentro.
+ */
+const MIN_HIT_RADIUS_KM = [0, 250, 180, 120, 80, 50];
+
+const KM_PER_DEG = 111.32;
+
+/** Área aproximada (km²) de un anillo: shoelace en grados escalado por cos(lat media) */
+function ringAreaKm2(ring: Position[]): number {
+  if (ring.length < 3) return 0;
+  let sum = 0;
+  let latSum = 0;
+  for (let i = 0; i < ring.length; i++) {
+    const [x1, y1] = ring[i];
+    const [x2, y2] = ring[(i + 1) % ring.length];
+    sum += x1 * y2 - x2 * y1;
+    latSum += y1;
+  }
+  const meanLat = latSum / ring.length;
+  return (Math.abs(sum) / 2) * KM_PER_DEG * KM_PER_DEG * Math.cos((meanLat * Math.PI) / 180);
+}
+
+function polygonAreaKm2(coords: Position[][]): number {
+  const [outer, ...holes] = coords;
+  if (!outer) return 0;
+  return Math.max(0, ringAreaKm2(outer) - holes.reduce((acc, h) => acc + ringAreaKm2(h), 0));
+}
+
+const equivalentRadiusCache = new WeakMap<object, number>();
+
+/** Radio (km) del círculo con la misma área que el polígono / multipolígono */
+function equivalentRadiusKm(geom: Polygon | MultiPolygon): number {
+  const cached = equivalentRadiusCache.get(geom);
+  if (cached !== undefined) return cached;
+  const area =
+    geom.type === 'Polygon'
+      ? polygonAreaKm2(geom.coordinates)
+      : geom.coordinates.reduce((acc, poly) => acc + polygonAreaKm2(poly), 0);
+  const r = Math.sqrt(area / Math.PI);
+  equivalentRadiusCache.set(geom, r);
+  return r;
+}
+
+/** Tolerancia efectiva de un polígono: la de la temática o la que garantiza el radio mínimo */
+function polygonToleranceKm(geom: Polygon | MultiPolygon, tolKm: number, difficulty: 1 | 2 | 3 | 4 | 5): number {
+  return Math.max(tolKm, MIN_HIT_RADIUS_KM[difficulty] - equivalentRadiusKm(geom));
+}
+
 /** Distancia haversine en km */
 function haversineKm(lng1: number, lat1: number, lng2: number, lat2: number): number {
   const R = 6371;
@@ -122,7 +173,7 @@ export function evaluateClick(
     const inside = pointInPolygon(lng, lat, geom);
     if (inside) return { correct: true, distanceKm: 0 };
     const dist = distToPolygonKm(lng, lat, geom);
-    return { correct: dist <= tol, distanceKm: dist };
+    return { correct: dist <= polygonToleranceKm(geom, tol, difficulty), distanceKm: dist };
   }
   if (geom.type === 'MultiPolygon') {
     const inside = pointInMultiPolygon(lng, lat, geom);
@@ -131,7 +182,7 @@ export function evaluateClick(
     for (const polyCoords of geom.coordinates) {
       min = Math.min(min, distToPolygonKm(lng, lat, { type: 'Polygon', coordinates: polyCoords }));
     }
-    return { correct: min <= tol, distanceKm: min };
+    return { correct: min <= polygonToleranceKm(geom, tol, difficulty), distanceKm: min };
   }
   if (geom.type === 'Point') {
     const [plng, plat] = (geom as Point).coordinates;
@@ -168,14 +219,14 @@ function bboxOf(coords: any): [number, number, number, number] {
 }
 
 /**
- * Centro aproximado de una geometría.
- * Para MultiPolygon usa solo el polígono más grande: la bbox global falla con
- * países que cruzan el antimeridiano (Rusia, EE. UU., Fiji) o con territorios
- * de ultramar (Francia → centro en mitad del Atlántico).
+ * Caja [minLng, minLat, maxLng, maxLat] representativa de una entidad.
+ * Para MultiPolygon usa solo el polígono más grande: la caja global falla con países que
+ * cruzan el antimeridiano (Rusia, EE. UU., Fiji) o con territorios de ultramar (Francia).
  */
-export function getEntityCenter(geometry: Geometry): [number, number] {
+export function getEntityBounds(geometry: Geometry): [number, number, number, number] {
   if (geometry.type === 'Point') {
-    return geometry.coordinates as [number, number];
+    const [lng, lat] = geometry.coordinates;
+    return [lng, lat, lng, lat];
   }
   let coords: any = (geometry as any).coordinates;
   if (geometry.type === 'MultiPolygon') {
@@ -189,7 +240,13 @@ export function getEntityCenter(geometry: Geometry): [number, number] {
       }
     }
   }
-  const [minLng, minLat, maxLng, maxLat] = bboxOf(coords);
-  if (!isFinite(minLng)) return [0, 20];
+  const box = bboxOf(coords);
+  return isFinite(box[0]) ? box : [0, 20, 0, 20];
+}
+
+/** Centro aproximado de una geometría */
+export function getEntityCenter(geometry: Geometry): [number, number] {
+  if (geometry.type === 'Point') return geometry.coordinates as [number, number];
+  const [minLng, minLat, maxLng, maxLat] = getEntityBounds(geometry);
   return [(minLng + maxLng) / 2, (minLat + maxLat) / 2];
 }
