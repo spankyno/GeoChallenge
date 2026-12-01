@@ -22,17 +22,35 @@
 - `verifyClerkToken` valida opcionalmente `iss` (`CLERK_ISSUER`) y `azp` (`CLERK_AUTHORIZED_PARTIES`).
 - CSP: añadido `https://challenges.cloudflare.com` (Turnstile de Clerk) en `script-src` y `frame-src`.
 
-**Límite conocido:** el servidor no conoce las preguntas ni verifica los clics, así que un cliente modificado puede declarar aciertos y tiempos plausibles. La fase 1 eleva el coste del fraude (hay que esperar tiempo real por partida y no se pueden reenviar ni inventar partidas), pero no lo elimina. Una verificación total exigiría que el servidor elija las preguntas y valide cada clic.
+**Nota:** esta fase quedó superada por la Fase 1b (más abajo), donde el servidor elige las preguntas y valida cada clic.
+
+## Fase 1b – servidor autoritativo
+
+La puntuación del ranking ya no la declara el cliente: la cuenta el servidor.
+
+- **El servidor elige las preguntas** (`POST /api/plays`): ids distintos, en orden aleatorio criptográfico, solo de las temáticas pedidas.
+- **El servidor emite cada pregunta y mide el tiempo** (`POST /api/game`, acción `next`). Un reintento devuelve la misma pregunta sin reiniciar su reloj (compare-and-set sobre `issued_count`).
+- **El servidor evalúa cada clic** (`answer`) con el mismo código que el navegador (`src/game/scoring.ts` + `geometry.ts`), leyendo la geometría de esa única entidad (`public/verify/`, generado en build). Calcula puntos, racha y acumulados; el cliente solo envía `lng/lat`.
+- **Tiempo agotado impuesto por el servidor**: respuesta > 15 s + 3 s de margen de red = `timed_out`. Pedir la siguiente sin responder la anterior también cuenta como tiempo agotado.
+- **Respuestas sospechosamente rápidas** (< 400 ms desde que el servidor emitió la pregunta) hacen la partida no apta.
+- `POST /api/scores` solo recibe `{ session_id, username }`. Exige partida terminada (todas respondidas o `finish`), sesión de un solo uso, del mismo usuario, sin tiempos agotados ni respuestas sospechosas. Guarda el recuento del servidor; cualquier `score`, `correct`, `total` o tiempo que envíe el cliente se ignora.
+- Todas las acciones son **idempotentes** (reintentos y dobles clics no duplican ni cambian resultados). Migración `0005_authoritative_games.sql` (`game_answers`).
+
+**Qué sigue sin poder impedirse:** la geometría del juego es pública (el navegador la necesita para dibujar), así que un bot puede calcular las respuestas correctas y clicar con retardos humanos. Lo que ya no puede hacer nadie es falsificar puntuaciones, tiempos, rondas o preguntas. Mitigaciones posibles si hiciera falta: límite de partidas por hora para usuarios con cuenta, Turnstile al abrir partida y umbral de tiempo mínimo mayor.
+
+**Coste en D1 (plan gratuito: 100.000 escrituras/día):** ≈ 2–3 escrituras por pregunta (emisión + respuesta) más ≈ 6 por partida (sesión, cupo, ranking) → unas 30–40 por partida de 10 preguntas, es decir, unas 2.500–3.000 partidas al día.
+
+**CPU de Workers:** la respuesta típica cuesta 1–3 ms. Las geometrías más grandes (Nunavut, 331 KB; Alaska, 175 KB) pueden rozar los 10 ms del plan gratuito en un worker frío; si el servidor no pudiera responder, esa partida queda "no verificada" y no entra en el ranking (el juego continúa). En el plan de pago no hay problema.
 
 ## Configuración requerida
 
-1. Aplicar `npx wrangler d1 migrations apply geo-challenge-db --remote` (incluye `0004_game_sessions.sql`).
+1. Aplicar `npx wrangler d1 migrations apply geo-challenge-db --remote` (incluye `0004_game_sessions.sql` y `0005_authoritative_games.sql`). **Hazlo antes de desplegar**: sin la migración 0005 no se podrá abrir ninguna partida.
 2. En Cloudflare Pages, configurar la variable `CLERK_JWT_PUBLIC_KEY` con la clave pública PEM de Clerk correspondiente a la misma instancia usada por `VITE_CLERK_PUBLISHABLE_KEY`.
 3. Recomendado en producción: `CLERK_ISSUER` y `CLERK_AUTHORIZED_PARTIES` (ver `.env.example`).
 4. Desplegar de nuevo el proyecto.
 
 ## Limitaciones que deben conocerse
 
-El motor de juego y la evaluación geográfica permanecen en el navegador. Las validaciones del servidor reducen puntuaciones manifiestamente imposibles, pero no pueden demostrar que las respuestas se hayan jugado realmente. El límite de partidas se aplica al flujo normal de la aplicación mediante reserva D1, pero un cliente modificado puede saltarse la interfaz y seguir jugando localmente. La Fase 1 añade la sesión de partida de un solo uso; para un ranking realmente anti-trampas falta mover al servidor la generación de preguntas, la recepción de respuestas y el cálculo de puntos.
+El navegador sigue evaluando cada clic en local para dar feedback instantáneo, pero el ranking solo admite lo que contó el servidor (Fase 1b). Un cliente modificado puede seguir jugando localmente, pero esas partidas no entran en el ranking. 
 
 El límite de invitado se aplica por IP pública, no por persona. Usuarios distintos detrás de la misma conexión comparten el cupo de cinco partidas.

@@ -1,7 +1,8 @@
 import { useEffect, useState } from 'react';
 import type { GameConfig, GameScore } from '../types/geo';
 import { THEMES } from '../types/geo';
-import { scorePayloadFromGame, submitScore } from '../api/scores';
+import { submitScore } from '../api/scores';
+import type { GameSession } from '../game/session';
 import { LeaderboardModal } from './LeaderboardModal';
 
 interface SummaryPanelProps {
@@ -9,10 +10,8 @@ interface SummaryPanelProps {
   config: GameConfig;
   isSignedIn: boolean;
   getAuthToken?: () => Promise<string | null>;
-  /** Sesión de partida emitida por el servidor (necesaria para guardar el récord) */
-  sessionId: string | null;
-  /** Tiempo por pregunta en ms; null = tiempo agotado */
-  questionTimes: Array<number | null>;
+  /** Sesión de partida (la puntuación del ranking es el recuento del servidor) */
+  session: GameSession | null;
   defaultDisplayName: string | null;
   onRestart: () => void;
   onNewConfig: () => void;
@@ -23,8 +22,7 @@ export function SummaryPanel({
   config,
   isSignedIn,
   getAuthToken,
-  sessionId,
-  questionTimes,
+  session,
   defaultDisplayName,
   onRestart,
   onNewConfig,
@@ -48,8 +46,12 @@ export function SummaryPanel({
   }, [isSignedIn, defaultDisplayName]);
 
   const handleSave = async () => {
-    if (!sessionId) {
-      setSaveError('Esta partida no tiene sesión del servidor, así que no puede entrar en el ranking.');
+    if (!session?.sessionId) {
+      setSaveError('Esta partida no se jugó contra el servidor, así que no puede entrar en el ranking.');
+      return;
+    }
+    if (!session.isVerified()) {
+      setSaveError('No se pudieron registrar tus respuestas en el servidor, así que esta partida no puede entrar en el ranking.');
       return;
     }
     setSaving(true);
@@ -74,9 +76,13 @@ export function SummaryPanel({
         return;
       }
     }
-    const result = await submitScore({
-      ...scorePayloadFromGame(config, score, name, authToken ?? undefined, sessionId, questionTimes),
-    });
+    // Cierra la partida en el servidor (se reintenta aquí si falló al terminar)
+    if (!(await session.finish())) {
+      setSaving(false);
+      setSaveError('No se pudo cerrar la partida con el servidor. Inténtalo de nuevo.');
+      return;
+    }
+    const result = await submitScore({ sessionId: session.sessionId, username: name, authToken: authToken ?? undefined });
     setSaving(false);
 
     if (result.rejected) {
@@ -95,10 +101,15 @@ export function SummaryPanel({
     setSaved(true);
     setSavedId(result.id ?? null);
     setRank(result.rank ?? null);
+    // El ranking guarda el recuento del servidor; si difiriera del mostrado, se dice
+    const verified =
+      result.score !== undefined && result.score !== score.points
+        ? ` Puntuación verificada por el servidor: ${result.score} pts.`
+        : '';
     setSaveInfo(
-      result.rank
+      (result.rank
         ? `¡En el top 100! Posición #${result.rank}`
-        : 'Guardado en el top 100'
+        : 'Guardado en el top 100') + verified
     );
     // Mostrar ranking automáticamente al entrar en el top 100
     setShowBoard(true);
@@ -164,7 +175,7 @@ export function SummaryPanel({
           )}
           <button
             type="button"
-            disabled={saved || saving || score.timedOut || !sessionId}
+            disabled={saved || saving || score.timedOut || !session?.sessionId}
             onClick={handleSave}
             className={`w-full py-2 rounded-lg text-sm font-medium transition ${
               saved

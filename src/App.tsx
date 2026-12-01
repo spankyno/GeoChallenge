@@ -1,4 +1,4 @@
-import { lazy, Suspense, useState, useCallback, useMemo, useRef } from 'react';
+import { lazy, Suspense, useState, useCallback, useMemo } from 'react';
 import { useAuth, useUser } from '@clerk/react';
 import { SetupPanel } from './components/SetupPanel';
 import { QuestionPanel } from './components/QuestionPanel';
@@ -16,12 +16,12 @@ import type { GameConfig, Question, AnswerResult, GameScore, GeoEntity } from '.
 import {
   createInitialScore,
   loadEntitiesForThemes,
-  generateQuestions,
   processAnswer,
 } from './game/engine';
 import { getEntityCenter } from './game/geometry';
 import { ANON_DAILY_LIMIT, getAnonymousPlaysRemaining, recordAnonymousPlay } from './lib/playLimit';
 import { startGameSession } from './api/scores';
+import { SessionError, createLocalSession, createServerSession, type GameSession } from './game/session';
 
 type Phase = 'setup' | 'loading' | 'playing' | 'feedback' | 'summary';
 type Page = 'game' | 'about' | 'privacy';
@@ -80,10 +80,10 @@ function AppCore({ isSignedIn, displayName, getAuthToken }: AppCoreProps) {
   const [countryOutlines, setCountryOutlines] = useState<GeoEntity[]>([]);
   const [limitMsg, setLimitMsg] = useState<string | null>(null);
   const [roundNotice, setRoundNotice] = useState<string | null>(null);
-  // Sesión de partida del servidor + tiempos por pregunta (null = tiempo agotado)
-  const [sessionId, setSessionId] = useState<string | null>(null);
-  const [questionTimes, setQuestionTimes] = useState<Array<number | null>>([]);
-  const questionStartRef = useRef(0);
+  // Sesión de partida: el servidor elige las preguntas, mide el tiempo y puntúa los clics
+  const [session, setSession] = useState<GameSession | null>(null);
+  const [advancing, setAdvancing] = useState(false);
+  const [nextError, setNextError] = useState<string | null>(null);
 
   const currentQuestion = questions[currentIndex] ?? null;
 
@@ -112,15 +112,7 @@ function AppCore({ isSignedIn, displayName, getAuthToken }: AppCoreProps) {
       } else {
         setCountryOutlines([]);
       }
-      const qs = generateQuestions(loaded, config.questionCount);
-      // Si hay menos elementos que preguntas pedidas, la ronda se acorta (y se avisa)
-      const effectiveCount = config.questionCount > 0 ? qs.length : 0;
-      setRoundNotice(
-        config.questionCount > 0 && qs.length < config.questionCount
-          ? `Solo hay ${qs.length} elementos para esta selección: la ronda tendrá ${qs.length} preguntas en lugar de ${config.questionCount}.`
-          : null
-      );
-      // El servidor abre la partida: aplica el límite de invitado (D1) y emite el session_id
+      // El servidor abre la partida: aplica el límite de invitado (D1), elige las preguntas y emite el session_id
       let authToken: string | undefined;
       if (isSignedIn) {
         authToken = (await getAuthToken?.()) ?? undefined;
@@ -130,10 +122,10 @@ function AppCore({ isSignedIn, displayName, getAuthToken }: AppCoreProps) {
           return;
         }
       }
-      const session = await startGameSession({ ...config, questionCount: effectiveCount }, authToken);
-      if (!session.allowed) {
+      const started = await startGameSession(config, authToken);
+      if (!started.allowed) {
         setLimitMsg(
-          session.message ||
+          started.message ||
             `Has alcanzado el límite de ${ANON_DAILY_LIMIT} partidas diarias como invitado. Regístrate para jugar sin límite.`
         );
         setPhase('setup');
@@ -141,21 +133,43 @@ function AppCore({ isSignedIn, displayName, getAuthToken }: AppCoreProps) {
       }
       // Solo para reflejar el contador visual local; el límite real ya se ha aplicado en D1.
       if (!isSignedIn) recordAnonymousPlay();
-      setSessionId(session.sessionId ?? null);
-      setQuestionTimes([]);
+
+      let sess: GameSession;
+      if (started.sessionId) {
+        sess = createServerSession({ sessionId: started.sessionId, total: started.total ?? 0, entities: loaded });
+      } else if (import.meta.env.DEV) {
+        sess = createLocalSession(loaded, config); // `vite dev` sin Functions: se juega sin ranking
+      } else {
+        setLoadError('El servidor no abrió la partida. Inténtalo de nuevo.');
+        setPhase('setup');
+        return;
+      }
+      const first = await sess.nextQuestion(0);
+      if (!first) {
+        setLoadError('No hay preguntas para las temáticas seleccionadas.');
+        setPhase('setup');
+        return;
+      }
+      // Si hay menos elementos que preguntas pedidas, la ronda se acorta (y se avisa)
+      setRoundNotice(
+        config.questionCount > 0 && sess.total > 0 && sess.total < config.questionCount
+          ? `Solo hay ${sess.total} elementos para esta selección: la ronda tendrá ${sess.total} preguntas en lugar de ${config.questionCount}.`
+          : null
+      );
+      setSession(sess);
       setEntities(loaded);
-      setQuestions(qs);
+      setQuestions([first]);
       setCurrentIndex(0);
       setScore(createInitialScore());
       setResult(null);
       setClickedLngLat(null);
+      setNextError(null);
       setMapResetToken((n) => n + 1);
-      questionStartRef.current = performance.now();
 
       setPhase('playing');
     } catch (err) {
       console.error(err);
-      setLoadError('Error al cargar los datos geográficos.');
+      setLoadError(err instanceof SessionError ? err.message : 'Error al cargar los datos geográficos.');
       setPhase('setup');
     }
   }, [config, isSignedIn, getAuthToken]);
@@ -163,7 +177,8 @@ function AppCore({ isSignedIn, displayName, getAuthToken }: AppCoreProps) {
   const handleMapClick = useCallback(
     (lng: number, lat: number) => {
       if (phase !== 'playing' || !currentQuestion) return;
-      setQuestionTimes((prev) => [...prev, Math.round(performance.now() - questionStartRef.current)]);
+      // Feedback instantáneo en local; el servidor re-evalúa el mismo clic y es quien cuenta
+      session?.reportAnswer(currentIndex, lng, lat);
 
       const { result: res, newScore } = processAnswer(
         currentQuestion,
@@ -178,13 +193,13 @@ function AppCore({ isSignedIn, displayName, getAuthToken }: AppCoreProps) {
       setShowConfetti(!!res.correct);
       setPhase('feedback');
     },
-[phase, currentQuestion, config, score]
+[phase, currentQuestion, config, score, session, currentIndex]
   );
 
 
   const handleTimeout = useCallback(() => {
     if (phase !== 'playing' || !currentQuestion) return;
-    setQuestionTimes((prev) => [...prev, null]);
+    session?.reportTimeout(currentIndex);
     const center = getEntityCenter(currentQuestion.entity.geometry);
     const newScore = {
       ...score,
@@ -205,32 +220,51 @@ function AppCore({ isSignedIn, displayName, getAuthToken }: AppCoreProps) {
     setClickedLngLat(null);
     setShowConfetti(false);
     setPhase('feedback');
-  }, [phase, currentQuestion, score, config.scoreMode]);
+  }, [phase, currentQuestion, score, config.scoreMode, session, currentIndex]);
 
-  const handleNext = useCallback(() => {
+  const handleNext = useCallback(async () => {
+    if (!session || advancing) return;
     const next = currentIndex + 1;
-    if (config.questionCount > 0 && next >= questions.length) {
+    const goToSummary = () => {
+      void session.finish(); // cierra la partida en el servidor (se reintenta al guardar si falla)
       setPhase('summary');
+    };
+    if (session.total > 0 && next >= session.total) {
+      goToSummary();
       return;
     }
-    if (next >= questions.length) {
-      const used = new Set(questions.map((q) => q.entity.id));
-      const more = generateQuestions(entities, 5, used);
-      setQuestions((prev) => [...prev, ...more]);
+    setAdvancing(true);
+    setNextError(null);
+    try {
+      // El servidor emite la pregunta y arranca su propio reloj
+      const q = await session.nextQuestion(next);
+      if (!q) {
+        goToSummary();
+        return;
+      }
+      setQuestions((prev) => {
+        const copy = prev.slice(0, next);
+        copy[next] = q;
+        return copy;
+      });
+      setCurrentIndex(next);
+      setResult(null);
+      setClickedLngLat(null);
+      setShowConfetti(false);
+      setMapResetToken((n) => n + 1);
+      setPhase('playing');
+    } catch (err) {
+      setNextError(err instanceof Error ? err.message : 'No se pudo cargar la siguiente pregunta.');
+    } finally {
+      setAdvancing(false);
     }
-    setCurrentIndex(next);
-    setResult(null);
-    setClickedLngLat(null);
-    setShowConfetti(false);
-    setMapResetToken((n) => n + 1);
-    questionStartRef.current = performance.now();
-    setPhase('playing');
-  }, [currentIndex, questions, config.questionCount, entities]);
+  }, [session, advancing, currentIndex]);
 
   const handleQuit = useCallback(() => {
     setShowConfetti(false);
+    void session?.finish();
     setPhase('summary');
-  }, []);
+  }, [session]);
 
   const handleRestart = useCallback(() => {
     startGame();
@@ -341,7 +375,9 @@ function AppCore({ isSignedIn, displayName, getAuthToken }: AppCoreProps) {
               score={score}
               config={config}
               questionIndex={currentIndex}
-              totalQuestions={config.questionCount > 0 ? questions.length : 0}
+              totalQuestions={session?.total ?? 0}
+              nextBusy={advancing}
+              nextError={nextError}
               notice={roundNotice}
               timerActive={phase === 'playing'}
               onTimeout={handleTimeout}
@@ -356,8 +392,7 @@ function AppCore({ isSignedIn, displayName, getAuthToken }: AppCoreProps) {
               config={config}
               isSignedIn={isSignedIn}
               getAuthToken={getAuthToken}
-              sessionId={sessionId}
-              questionTimes={questionTimes}
+              session={session}
               defaultDisplayName={displayName}
               onRestart={handleRestart}
               onNewConfig={handleNewConfig}

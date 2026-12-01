@@ -14,6 +14,9 @@ interface QuestionPanelProps {
   timerActive: boolean;
   onTimeout: () => void;
   onNext: () => void;
+  /** Esperando al servidor para emitir la siguiente pregunta */
+  nextBusy?: boolean;
+  nextError?: string | null;
   onQuit: () => void;
 }
 
@@ -28,6 +31,8 @@ export function QuestionPanel({
   timerActive,
   onTimeout,
   onNext,
+  nextBusy = false,
+  nextError = null,
   onQuit,
 }: QuestionPanelProps) {
   if (!question) return null;
@@ -125,10 +130,12 @@ export function QuestionPanel({
           <button
             type="button"
             onClick={onNext}
-            className="mt-3 w-full py-2 rounded-lg bg-slate-800 text-white text-sm font-medium hover:bg-slate-900 transition"
+            disabled={nextBusy}
+            className="mt-3 w-full py-2 rounded-lg bg-slate-800 text-white text-sm font-medium hover:bg-slate-900 transition disabled:opacity-60"
           >
-            Siguiente →
+            {nextBusy ? 'Cargando…' : nextError ? 'Reintentar →' : 'Siguiente →'}
           </button>
+          {nextError && <p className="mt-2 text-xs text-red-600">{nextError}</p>}
         </div>
       )}
 

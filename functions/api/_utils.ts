@@ -1,6 +1,8 @@
 export interface Env {
   DB: D1Database;
   CLERK_JWT_PUBLIC_KEY?: string;
+  /** Binding automático de Pages a los archivos estáticos (public/ → dist/) */
+  ASSETS?: { fetch(request: Request): Promise<Response> };
   /** Opcional. Emisor esperado del JWT (p. ej. https://tu-instancia.clerk.accounts.dev). */
   CLERK_ISSUER?: string;
   /** Opcional. Orígenes permitidos para el claim `azp`, separados por comas

@@ -45,8 +45,9 @@ Usuario por defecto: **Anónimo** (auth más adelante).
 
 API:
 - `GET /api/scores?limit=20`
-- `POST /api/plays` — abre una partida (config: game_mode, difficulty, themes, question_count) y devuelve `session_id`
-- `POST /api/scores` — body JSON con `session_id`, score, correct, total, question_times_ms, username…
+- `POST /api/plays` — abre una partida (config: game_mode, difficulty, themes, question_count); el **servidor elige las preguntas** y devuelve `session_id` y `total`
+- `POST /api/game` — `{ session_id, action }`: `next` (emite la pregunta y arranca su reloj), `answer` (clic `lng/lat` o `timed_out`; el servidor lo evalúa y puntúa) y `finish`
+- `POST /api/scores` — `{ session_id, username }`: guarda el recuento **del servidor** (el cliente no envía puntuación ni tiempos)
 
 ## Despliegue Cloudflare Pages
 
@@ -107,15 +108,11 @@ npx wrangler d1 execute geo-challenge-db --remote --file=./migrations/0002_clerk
 # 3. GET
 curl -s "https://TU-DOMINIO.pages.dev/api/scores?limit=5"
 
-# 4. POST de prueba: ahora requiere una sesión de partida (un solo uso)
-SID=$(curl -s -X POST "https://TU-DOMINIO.pages.dev/api/plays" \
+# 4. Partida completa de prueba contra el servidor (ver functions/api/api.test.ts para el flujo exacto):
+#    plays → next/answer (×N) → finish → scores. Ya no se puede insertar una puntuación "a mano".
+curl -s -X POST "https://TU-DOMINIO.pages.dev/api/plays" \
   -H "Content-Type: application/json" \
-  -d '{"game_mode":"precise","difficulty":2,"themes":["countries"],"question_count":5}' | sed -E 's/.*"session_id":"([^"]+)".*/\1/')
-# Espera ≥ 3 s: los tiempos declarados no pueden sumar más que el tiempo real transcurrido
-sleep 4
-curl -s -X POST "https://TU-DOMINIO.pages.dev/api/scores" \
-  -H "Content-Type: application/json" \
-  -d "{\"session_id\":\"$SID\",\"score\":100,\"correct\":1,\"total\":5,\"hints_used\":0,\"question_times_ms\":[900,900,900,900,900]}"
+  -d '{"game_mode":"precise","difficulty":2,"themes":["countries"],"question_count":5}'
 
 # 5. Debe devolver 201 y el GET mostrar la fila
 ```
@@ -163,6 +160,8 @@ npm test            # vitest run
 npm run test:watch
 ```
 
+`npm run build` ejecuta antes `scripts/build-verify-data.mjs`, que genera `public/verify/` (índice y geometrías por entidad que usa el servidor; está en `.gitignore`).
+
 Requiere **Node ≥ 22.12** (`.node-version` lo fija para Cloudflare Pages).
 
 | Tests | Qué cubren |
@@ -171,7 +170,9 @@ Requiere **Node ≥ 22.12** (`.node-version` lo fija para Cloudflare Pages).
 | `src/game/engine.test.ts` | Preguntas, prompts, puntuación y rachas; cotas de coherencia con el servidor |
 | `src/data/loader.test.ts` | Caché, carga en paralelo, desambiguación de provincias |
 | `src/map/basemapGuard.test.ts` | Cambio automático de mapa base ante fallos de teselas |
-| `functions/api/api.test.ts` | `/api/plays` y `/api/scores` de extremo a extremo (SQLite con las migraciones reales, JWT RS256) |
+| `functions/api/api.test.ts` | `/api/plays`, `/api/game` y `/api/scores` de extremo a extremo (SQLite con las migraciones reales, JWT RS256, ASSETS simulado): orden, idempotencia, carreras, reloj del servidor, paridad con `processAnswer` |
+| `src/game/session.test.ts` | Cola de respuestas, reintentos y degradación de la sesión del cliente |
+| `src/data/verifyData.test.ts` | **Paridad de ids** entre el índice del servidor y el cargador del navegador |
 
 ## Rendimiento
 

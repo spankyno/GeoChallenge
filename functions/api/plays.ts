@@ -1,4 +1,5 @@
 import { clientIp, consumeRateLimit, digest, json, verifyClerkToken, type Env } from './_utils';
+import { loadManifest, pickQuestionIds } from './_game';
 
 const DAILY_LIMIT = 5;
 const MAX_BODY_BYTES = 2 * 1024;
@@ -12,8 +13,9 @@ function parseThemes(value: unknown): string[] | null {
 }
 
 /**
- * Inicia una partida: valida la configuración, aplica el límite diario si es invitado
- * y devuelve un `session_id` de un solo uso que /api/scores exigirá para guardar el récord.
+ * Inicia una partida: valida la configuración, elige las preguntas (solo ids, en el servidor),
+ * aplica el límite diario si es invitado y devuelve el `session_id` con el que se juega
+ * (/api/game) y se guarda el récord (/api/scores).
  */
 export const onRequestPost: PagesFunction<Env> = async ({ request, env }) => {
   if (!env.DB) return json({ error: 'Servicio temporalmente no disponible' }, 503);
@@ -53,6 +55,18 @@ export const onRequestPost: PagesFunction<Env> = async ({ request, env }) => {
   if (!Number.isInteger(questionCount) || Number(questionCount) < 0 || Number(questionCount) > 100) return json({ error: 'Número de preguntas inválido' }, 400);
   if (!themes) return json({ error: 'Temáticas inválidas' }, 400);
 
+  // El servidor elige las preguntas: el cliente no decide qué se le pregunta
+  let order: string[];
+  try {
+    order = pickQuestionIds(await loadManifest(env, request.url), themes, Number(questionCount));
+  } catch (error) {
+    console.error('Verification manifest unavailable', error);
+    return json({ error: 'Datos de verificación no disponibles' }, 503);
+  }
+  if (order.length === 0) return json({ error: 'No hay elementos para las temáticas elegidas' }, 400);
+  // Ronda acortada si hay menos elementos que preguntas pedidas (0 = infinito)
+  const effectiveCount = Number(questionCount) > 0 ? order.length : 0;
+
   // Identidad: con sesión Clerk válida no hay límite diario; sin ella, sí.
   let clerkUserId: string | null = null;
   try { clerkUserId = await verifyClerkToken(request, env); }
@@ -84,12 +98,14 @@ export const onRequestPost: PagesFunction<Env> = async ({ request, env }) => {
 
     const sessionId = crypto.randomUUID();
     await env.DB.prepare(
-      `INSERT INTO game_sessions (id, created_at, clerk_user_id, game_mode, difficulty, themes, question_count)
-       VALUES (?, ?, ?, ?, ?, ?, ?)`,
-    ).bind(sessionId, now, clerkUserId, mode, difficulty, JSON.stringify(themes), questionCount).run();
+      `INSERT INTO game_sessions (id, created_at, clerk_user_id, game_mode, difficulty, themes, question_count, question_order)
+       VALUES (?, ?, ?, ?, ?, ?, ?, ?)`,
+    ).bind(sessionId, now, clerkUserId, mode, difficulty, JSON.stringify(themes), effectiveCount, JSON.stringify(order)).run();
+    await env.DB.prepare('DELETE FROM game_answers WHERE session_id IN (SELECT id FROM game_sessions WHERE created_at < ?)')
+      .bind(now - SESSION_RETENTION_MS).run();
     await env.DB.prepare('DELETE FROM game_sessions WHERE created_at < ?').bind(now - SESSION_RETENTION_MS).run();
 
-    return json({ allowed: true, remaining, session_id: sessionId });
+    return json({ allowed: true, remaining, session_id: sessionId, total: effectiveCount });
   } catch (error) {
     console.error('Game session creation failed', error);
     return json({ error: 'No se pudo iniciar la partida' }, 503);
