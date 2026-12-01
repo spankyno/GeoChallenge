@@ -40,7 +40,7 @@ export function LeaderboardModal({
           <button
             type="button"
             onClick={onClose}
-            className="text-slate-400 hover:text-slate-700 text-xl leading-none px-2"
+            className="text-slate-600 hover:text-slate-900 text-xl leading-none px-2"
             aria-label="Cerrar"
           >
             ×
@@ -48,7 +48,7 @@ export function LeaderboardModal({
         </div>
         <div className="overflow-y-auto flex-1 p-2">
           {status === 'loading' && (
-            <p className="text-sm text-slate-400 p-4 text-center">Cargando…</p>
+            <p className="text-sm text-slate-600 p-4 text-center">Cargando…</p>
           )}
           {status === 'error' && (
             <p className="text-sm text-red-600 p-4 text-center">
@@ -56,7 +56,7 @@ export function LeaderboardModal({
             </p>
           )}
           {status === 'empty' && (
-            <p className="text-sm text-slate-400 p-4 text-center">Aún no hay puntuaciones.</p>
+            <p className="text-sm text-slate-600 p-4 text-center">Aún no hay puntuaciones.</p>
           )}
           {status === 'ok' && (
             <table className="w-full text-sm">
@@ -79,7 +79,7 @@ export function LeaderboardModal({
                         isHi ? 'bg-amber-50 font-semibold' : ''
                       }`}
                     >
-                      <td className="p-2 text-slate-400">{i + 1}</td>
+                      <td className="p-2 text-slate-600">{i + 1}</td>
                       <td className="p-2">{row.username}</td>
                       <td className="p-2">{row.game_mode === 'precise' ? 'P' : 'D'}</td>
                       <td className="p-2">{row.difficulty}</td>

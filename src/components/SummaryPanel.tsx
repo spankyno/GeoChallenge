@@ -128,7 +128,7 @@ export function SummaryPanel({
             <div className="text-xs text-slate-500 uppercase">Puntos</div>
           </div>
           <div className="bg-slate-50 rounded-lg p-3 text-center">
-            <div className="text-3xl font-bold text-green-600">{accuracy}%</div>
+            <div className="text-3xl font-bold text-green-700">{accuracy}%</div>
             <div className="text-xs text-slate-500 uppercase">Acierto</div>
           </div>
           <div className="bg-slate-50 rounded-lg p-3 text-center">
@@ -138,7 +138,7 @@ export function SummaryPanel({
             <div className="text-xs text-slate-500 uppercase">Correctas</div>
           </div>
           <div className="bg-slate-50 rounded-lg p-3 text-center">
-            <div className="text-xl font-bold text-amber-600">{score.maxStreak}</div>
+            <div className="text-xl font-bold text-amber-700">{score.maxStreak}</div>
             <div className="text-xs text-slate-500 uppercase">Mejor racha</div>
           </div>
         </div>
@@ -161,6 +161,7 @@ export function SummaryPanel({
           ) : isSignedIn ? (
             <input
               type="text"
+              aria-label="Tu nombre en el ranking"
               maxLength={40}
               value={username}
               onChange={(e) => setUsername(e.target.value)}

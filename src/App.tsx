@@ -287,16 +287,16 @@ function AppCore({ isSignedIn, displayName, getAuthToken }: AppCoreProps) {
 
   if (page === 'about') {
     return (
-      <div className="h-full w-full relative">
+      <main className="h-full w-full relative">
         <AboutPage onBack={() => setPage('game')} onPrivacy={() => setPage('privacy')} />
-      </div>
+      </main>
     );
   }
   if (page === 'privacy') {
     return (
-      <div className="h-full w-full relative">
+      <main className="h-full w-full relative">
         <PrivacyPage onBack={() => setPage('about')} />
-      </div>
+      </main>
     );
   }
 
@@ -325,7 +325,7 @@ function AppCore({ isSignedIn, displayName, getAuthToken }: AppCoreProps) {
       <LeaderboardModal open={showLeaderboard} onClose={() => setShowLeaderboard(false)} />
       <Footer onNavigate={(p) => setPage(p)} />
 
-      <div
+      <main
         className={`absolute inset-0 pointer-events-none flex p-4 md:p-6 ${
           isGamePanel ? 'items-end justify-start' : 'items-start justify-center'
         }`}
@@ -342,7 +342,7 @@ function AppCore({ isSignedIn, displayName, getAuthToken }: AppCoreProps) {
                 Ver ranking top 100
               </button>
               {!isSignedIn && (
-                <p className="text-xs text-slate-500 text-center max-w-md">
+                <p className="text-xs text-slate-700 text-center max-w-md bg-white/90 rounded-lg px-2 py-1">
                   Invitado: {getAnonymousPlaysRemaining()}/{ANON_DAILY_LIMIT} partidas
                   restantes hoy. Regístrate para jugar sin límite.
                 </p>
@@ -399,7 +399,7 @@ function AppCore({ isSignedIn, displayName, getAuthToken }: AppCoreProps) {
             />
           )}
         </div>
-      </div>
+      </main>
     </div>
   );
 }

@@ -99,11 +99,12 @@ export function SetupPanel({ config, onChange, onStart }: SetupPanelProps) {
 
       {/* Dificultad */}
       <div>
-        <h2 className="text-sm font-semibold text-slate-600 uppercase tracking-wide mb-2">
+        <h2 id="difficulty-label" className="text-sm font-semibold text-slate-600 uppercase tracking-wide mb-2">
           Dificultad: {config.difficulty}
         </h2>
         <input
           type="range"
+          aria-labelledby="difficulty-label"
           min={1}
           max={5}
           value={config.difficulty}
@@ -112,7 +113,7 @@ export function SetupPanel({ config, onChange, onStart }: SetupPanelProps) {
           }
           className="w-full accent-blue-600"
         />
-        <div className="flex justify-between text-xs text-slate-400 mt-1">
+        <div className="flex justify-between text-xs text-slate-600 mt-1">
           <span>Fácil</span>
           <span>Difícil</span>
         </div>

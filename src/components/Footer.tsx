@@ -5,7 +5,7 @@ interface FooterProps {
 export function Footer({ onNavigate }: FooterProps) {
   return (
     <footer className="pointer-events-auto absolute bottom-0 left-0 right-0 z-10 border-t border-slate-200/80 bg-white/90 backdrop-blur-sm">
-      <div className="max-w-5xl mx-auto px-4 py-3 flex flex-col sm:flex-row sm:items-center sm:justify-between gap-2 text-xs text-slate-500">
+      <div className="max-w-5xl mx-auto px-4 py-3 flex flex-col sm:flex-row sm:items-center sm:justify-between gap-2 text-xs text-slate-600">
         <nav className="flex flex-wrap items-center gap-x-3 gap-y-1">
           <button
             type="button"
@@ -14,7 +14,7 @@ export function Footer({ onNavigate }: FooterProps) {
           >
             Acerca de
           </button>
-          <span className="text-slate-300" aria-hidden>
+          <span className="text-slate-500" aria-hidden>
             ·
           </span>
           <a
@@ -25,7 +25,7 @@ export function Footer({ onNavigate }: FooterProps) {
           >
             Blog
           </a>
-          <span className="text-slate-300" aria-hidden>
+          <span className="text-slate-500" aria-hidden>
             ·
           </span>
           <a
@@ -36,7 +36,7 @@ export function Footer({ onNavigate }: FooterProps) {
           >
             Aitor Hub
           </a>
-          <span className="text-slate-300" aria-hidden>
+          <span className="text-slate-500" aria-hidden>
             ·
           </span>
           <a
@@ -47,7 +47,7 @@ export function Footer({ onNavigate }: FooterProps) {
           >
             Contacto
           </a>
-          <span className="text-slate-300" aria-hidden>
+          <span className="text-slate-500" aria-hidden>
             ·
           </span>
           <button
@@ -58,7 +58,7 @@ export function Footer({ onNavigate }: FooterProps) {
             Privacidad
           </button>
         </nav>
-        <p className="text-[11px] text-slate-400">
+        <p className="text-[11px] text-slate-600">
           Autor: Aitor Sánchez Gutiérrez. © 2026 — Todos los derechos reservados.
         </p>
       </div>

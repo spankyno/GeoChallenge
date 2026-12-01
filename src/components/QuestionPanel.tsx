@@ -43,11 +43,11 @@ export function QuestionPanel({
     <div className="bg-white/95 backdrop-blur rounded-xl shadow-lg p-4 max-w-sm w-full space-y-3">
       <div className="flex items-center justify-between gap-2">
         <div className="flex gap-3 text-sm">
-          <span className="font-semibold text-green-600">✓ {score.correct}</span>
+          <span className="font-semibold text-green-700">✓ {score.correct}</span>
           <span className="text-slate-500">
             {score.total > 0 ? `${Math.round((score.correct / score.total) * 100)}%` : '—'}
           </span>
-          <span className="text-amber-600 font-medium">🔥 {score.streak}</span>
+          <span className="text-amber-700 font-medium">🔥 {score.streak}</span>
         </div>
         <div className="text-slate-600 font-medium text-sm">{score.points} pts</div>
       </div>
@@ -60,7 +60,7 @@ export function QuestionPanel({
           seconds={QUESTION_TIME_SEC}
           onTimeout={onTimeout}
         />
-        <div className="text-xs text-slate-400 text-right">
+        <div className="text-xs text-slate-600 text-right">
           <div>
             {totalQuestions > 0
               ? `Pregunta ${questionIndex + 1} / ${totalQuestions}`
@@ -85,7 +85,7 @@ export function QuestionPanel({
       {!result && (
         <div className="py-1 space-y-2">
           <p className="text-lg font-semibold text-slate-800 leading-snug">{question.prompt}</p>
-          <p className="text-xs text-slate-400">{theme?.label} · Haz clic en el mapa</p>
+          <p className="text-xs text-slate-600">{theme?.label} · Haz clic en el mapa</p>
         </div>
       )}
 
@@ -142,7 +142,7 @@ export function QuestionPanel({
       <button
         type="button"
         onClick={onQuit}
-        className="text-xs text-slate-400 hover:text-slate-600 underline"
+        className="text-xs text-slate-600 hover:text-slate-800 underline"
       >
         Terminar partida
       </button>
